@@ -1,0 +1,32 @@
+# CubeIDE 构建产物（不要提交）
+Debug/
+Release/
+
+# 编译中间文件
+*.o
+*.d
+*.elf
+*.bin
+*.hex
+*.map
+*.su
+*.lst
+
+# Eclipse / CubeIDE 工作区元数据
+.metadata/
+.settings/
+*.launch
+*.log
+
+# 临时文件
+*.tmp
+*.bak
+*~
+Thumbs.db
+desktop.ini
+
+# 注意：以下文件必须提交，否则别人打不开工程
+#   .project
+#   .cproject
+#   01_blink.ioc
+#   Core/  Drivers/
