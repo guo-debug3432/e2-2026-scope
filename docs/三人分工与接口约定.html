@@ -1,0 +1,44 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+@page { size: A4; margin: 15mm 13mm; }
+* { box-sizing: border-box; }
+body { font-family: "Microsoft YaHei","PingFang SC",sans-serif; color:#1b2430;
+       font-size: 10.2pt; line-height: 1.62; }
+h1 { font-size: 19pt; margin: 0 0 4mm; color:#0b2b5b; border-bottom:2px solid #1d4ed8; padding-bottom:3mm; }
+h2 { font-size: 13pt; margin: 6mm 0 2.5mm; color:#12408f; border-left:4px solid #3b82f6; padding-left:3mm; }
+h3 { font-size: 11pt; margin: 4mm 0 2mm; color:#1e3a72; }
+p { margin: 2mm 0; }
+ul, ol { margin: 2mm 0 2mm 6mm; padding-left: 4mm; }
+li { margin: 1mm 0; }
+blockquote { margin: 3mm 0; padding: 3mm 4mm; background:#f1f5fb; border-left:3px solid #93b4e6;
+             color:#3d5677; font-size:9.4pt; }
+code { background:#eef2f8; padding:0.3mm 1.2mm; border-radius:1mm; font-family:Consolas,monospace;
+       font-size:9pt; color:#0f3d75; }
+pre { background:#0f1a2b; color:#d7e6ff; padding:3.5mm 4mm; border-radius:2mm; overflow:hidden;
+      font-family:Consolas,monospace; font-size:8.6pt; line-height:1.45; }
+pre code { background:none; color:inherit; padding:0; }
+table { width:100%; border-collapse:collapse; margin:3mm 0; font-size:8.9pt; }
+th, td { border:1px solid #cfd9e6; padding:1.8mm 2mm; vertical-align:top; text-align:left; }
+th { background:#e8effa; color:#12408f; font-weight:600; }
+tr:nth-child(even) td { background:#fafcff; }
+hr { border:none; border-top:1px solid #dbe3ee; margin:5mm 0; }
+strong { color:#0b2b5b; }
+</style></head><body><h1>三人分工与接口约定</h1><blockquote>本文档是《第三届 E² 杯作品设计报告》中&quot;成员分工&quot;一节的<strong>唯一依据</strong>，也是组内协作的契约。<br>修订任何人名/模块，先改本文档，再改报告。</blockquote><table><thead><tr><th>项目</th><th>内容</th></tr></thead><tbody><tr><td>队伍名称</td><td>【填写队名】</td></tr><tr><td>赛题</td><td>仪器仪表类 —— 简易数字示波器与波形参数分析仪</td></tr><tr><td>组别</td><td>新生组</td></tr><tr><td>文档版本</td><td>v1.0（2026-12-05）</td></tr><tr><td>对应章程条款</td><td>4.1（Git 与周报）、6.1（报告必含成员分工）、6.2（个人贡献核验）</td></tr></tbody></table><hr><h2>一、成员总表</h2><table><thead><tr><th>代号</th><th>姓名 / 学号</th><th>GitHub</th><th>主责模块</th><th>副责（通识）</th></tr></thead><tbody><tr><td><strong>A</strong></td><td>【姓名】/【学号】</td><td><code>@</code></td><td>模拟前端 + 电源 + 结构装配</td><td>整机数据流、测试方法</td></tr><tr><td><strong>B</strong></td><td>【姓名】/【学号】</td><td><code>@</code></td><td>固件采集链路 + 测量算法</td><td>硬件接口、UI 数据格式</td></tr><tr><td><strong>C</strong></td><td>【姓名】/【学号】</td><td><code>@</code></td><td>人机交互 + 显示 + 测试记录 + 报告</td><td>采样原理、前端指标</td></tr></tbody></table><blockquote><strong>原则</strong>：主责 = 100% ownership（设计、实现、调试、答辩）；副责 = 能讲清自己模块在整机中的位置。<br>答辩时只深挖主责模块，但必须能说清整机数据流。</blockquote><hr><h2>二、模块边界</h2><pre><code>┌─────────────┐   ┌──────────────┐   ┌──────────────┐   ┌──────────────┐
+│  ① 模拟前端  │   │  ② 采集链路   │   │  ③ 测量算法   │   │  ④ 交互显示   │
+│  分压/缓冲   │──▶│ ADC+TIM+DMA  │──▶│ f/Vpp/识别    │──▶│ 屏 UI/按键    │
+│  保护/量程   │   │ 触发          │   │ FFT/占空比    │   │ HOLD/档位     │
+└─────────────┘   └──────────────┘   └──────────────┘   └──────────────┘
+       A 主责          B 主责            B 主责              C 主责</code></pre><table><thead><tr><th>边界</th><th>交接物</th><th>由谁定义</th><th>验收标准</th></tr></thead><tbody><tr><td>①→②</td><td>前端输出接到 <code>PA1</code>，0–3.3 V，源阻抗 ≤ 100 Ω</td><td>A</td><td>用 3.3 V/GND 校准，读数误差 &lt; 1%</td></tr><tr><td>②→③</td><td><code>uint16_t buf[2048]</code> + 采样率常量</td><td>B</td><td>1.6667 MSa/s，无丢点</td></tr><tr><td>③→④</td><td><code>ScopeFrame</code> 结构体（见下）</td><td>B 定义、C 消费</td><td>字段齐全，刷新不阻塞采样</td></tr><tr><td>④→用户</td><td>屏上 320×240 界面</td><td>C</td><td>波形可读、参数无跳变</td></tr></tbody></table><h3>2.1 软件接口（唯一数据契约）</h3><pre><code>/* 由 B 在 app_scope.h 中定义，C 只读使用 */
+#define SCOPE_BUF_N   2048
+#define SCOPE_FS_HZ   1666667.0f
+
+typedef struct {
+    uint16_t *buf;      /* 采样缓冲区指针（双缓冲中的一块） */
+    uint16_t  n;        /* 点数，固定 SCOPE_BUF_N */
+    float     f_hz;     /* 频率，单位 Hz */
+    float     vpp_v;    /* 峰峰值，单位 V */
+    float     duty;     /* 占空比，0~1 */
+    float     vavg_v;   /* 平均值（直流分量），单位 V */
+    uint8_t   type;     /* 波形类型：0 正弦 1 方波 2 三角 3 未知 */
+    uint8_t   valid;    /* 本帧数据是否有效 */
+} ScopeFrame;</code></pre><p><strong>约定</strong>：</p><ul><li>B 负责填好所有字段；C 不允许修改，只读。</li><li><code>type</code> 的枚举值一旦定下不得更改（UI 文案依赖它）。</li><li>结构体只增字段、不删不改语义；新增字段必须同时通知 C。</li></ul><h3>2.2 硬件接口（A 对 B 的承诺）</h3><table><thead><tr><th>引脚</th><th>方向</th><th>说明</th></tr></thead><tbody><tr><td><code>PA1</code></td><td>输入</td><td>前端输出，0–3.3 V，禁止超过 3.6 V</td></tr><tr><td><code>PA6</code></td><td>输出</td><td>TIM3 PWM 自测信号（调试用）</td></tr><tr><td><code>PA5/PA7</code></td><td>输出</td><td>SPI1 SCK/MOSI 到屏</td></tr><tr><td><code>PB0/PB1/PB2</code></td><td>输出</td><td>屏 CS/DC/RST</td></tr><tr><td><code>PA9/PA10</code></td><td>双向</td><td>USART1 调试串口</td></tr></tbody></table><hr><h2>三、各自主责内容与交付物</h2><h3>A —— 模拟前端 + 电源 + 结构</h3><table><thead><tr><th>交付物</th><th>路径</th><th>完成标准</th></tr></thead><tbody><tr><td>前端原理图/接线图</td><td><code>docs/hardware/afe_v1.md</code></td><td>含分压、补偿、保护、缓冲、量程</td></tr><tr><td>焊接实物</td><td>洞洞板</td><td>三档量程可切换，输入 ±5 V 不损坏</td></tr><tr><td>标定记录</td><td><code>docs/hardware/afe_calibration.md</code></td><td>每档实测增益与偏差</td></tr><tr><td>实测数据</td><td><code>docs/hardware/afe_test.md</code></td><td>100 Hz–100 kHz 幅频响应</td></tr></tbody></table><p><strong>答辩要点</strong>：分压比为什么 2:1；22 pF 补偿为什么必要（不补偿极点仅 ~16 kHz）；采样时间与源阻抗的关系；BAT54S 钳位的作用。</p><h3>B —— 固件采集 + 测量算法</h3><table><thead><tr><th>交付物</th><th>路径</th><th>完成标准</th></tr></thead><tbody><tr><td>ADC/TIM/DMA 驱动</td><td><code>02_scope/Core/Src/bsp_adc.c</code></td><td>1.6667 MSa/s，双缓冲无丢点</td></tr><tr><td>触发</td><td><code>02_scope/Core/Src/app_trigger.c</code></td><td>上升沿 + 滞回，波形稳定不跳</td></tr><tr><td>测量</td><td><code>02_scope/Core/Src/app_measure.c</code></td><td>f ±2%、Vpp ±5%、占空比 ±3%</td></tr><tr><td>波形识别</td><td>同上</td><td>正弦/方波/三角，正确率 ≥ 95%</td></tr><tr><td>提高项</td><td>同上</td><td>FFT 频谱、双通道相位</td></tr></tbody></table><p><strong>答辩要点</strong>：1.6667 MSa/s 的推导（100 MHz ÷ 60）；双缓冲为什么能防丢帧；触发为什么用中点+滞回；500 kHz 的相位折叠问题。</p><h3>C —— 人机交互 + 显示 + 测试 + 报告</h3><table><thead><tr><th>交付物</th><th>路径</th><th>完成标准</th></tr></thead><tbody><tr><td>屏驱动</td><td><code>02_scope/Core/Src/lcd_st7789.c</code></td><td>已交付，支持增量刷新</td></tr><tr><td>界面与交互</td><td><code>02_scope/Core/Src/app_ui.c</code></td><td>波形区 + 参数区 + 档位/HOLD</td></tr><tr><td>外壳与装配</td><td><code>docs/mechanical/</code></td><td>屏幕、板、按键固定可靠</td></tr><tr><td>测试记录</td><td><code>docs/test/</code></td><td>每档每频点原始数据</td></tr><tr><td>报告</td><td><code>docs/report/</code></td><td>LaTeX，含方案比较、误差分析、BOM</td></tr></tbody></table><p><strong>答辩要点</strong>：SPI 时序与预分频选择；增量刷新为什么能消除撕裂；交互状态机；测试数据如何组织。</p><hr><h2>四、Git 协作规范</h2><table><thead><tr><th>项目</th><th>约定</th></tr></thead><tbody><tr><td>分支</td><td><code>main</code> 只接收可编译版本；日常在 <code>feat/A-afe</code>、<code>feat/B-trigger</code>、<code>feat/C-ui</code> 上开发</td></tr><tr><td>提交信息</td><td><code>feat(模块): 做了什么</code>，例：<code>feat(trigger): 上升沿+滞回触发</code></td></tr><tr><td>合并</td><td>自己模块的小改直接推分支；跨模块改动走 PR，由对方 review</td></tr><tr><td>提交频率</td><td><strong>每人每周 ≥ 2 次</strong>（含文档、测试记录）</td></tr><tr><td>定稿</td><td>1 月 10 日前打 tag <code>v1.0-final</code></td></tr></tbody></table><blockquote>⚠️ <strong>关键</strong>：个人贡献核验看的是<strong>每个人自己的 commit</strong>。用同一台电脑提交时，必须切换 <code>git config user.name</code> / <code>user.email</code> 和对应凭据，否则记录会混在一起。</blockquote><hr><h2>五、周报规范</h2><p>按官方模板（<code>参赛模板/周报模板/个人学习周报模板.md</code>）要求：</p><pre><code>docs/weekly_reports/姓名/2026-12-06_第01周_姓名.md</code></pre><table><thead><tr><th>要求</th><th>说明</th></tr></thead><tbody><tr><td>提交时间</td><td>报名后每周日 <strong>22:00</strong> 前</td></tr><tr><td>内容</td><td>本周完成（附 commit 哈希）、问题与排查（含失败尝试）、实验数据、下周计划</td></tr><tr><td>禁止</td><td>复制队友周报、编造进度；<strong>失败的尝试同样认可</strong></td></tr></tbody></table><hr><h2>六、联调节奏</h2><table><thead><tr><th>时间</th><th>活动</th><th>产出</th></tr></thead><tbody><tr><td>每周六晚</td><td><strong>集成日</strong>：三人一起跑整机</td><td>一份联调记录（谁修的、什么问题）</td></tr><tr><td>每周日 22:00 前</td><td>各自提交周报</td><td>3 份周报</td></tr><tr><td>每月一次</td><td>交叉 review：A 讲 B 的模块，B 讲 C 的，C 讲 A 的</td><td>暴露&quot;只有一个人懂&quot;的风险</td></tr></tbody></table><blockquote><strong>交叉 review 是答辩保险</strong>：如果你能把队友的模块讲到 70% 清楚，答辩时就不会被&quot;整体理解&quot;卡住。</blockquote><hr><h2>七、答辩口径（统一说法）</h2><blockquote>&quot;我负责 <strong>【主责模块】</strong>。整机我也参与了集成测试，对前端→采集→测量→显示的完整数据流是清楚的。&quot;</blockquote><ul><li>评委追问时，<strong>只深挖主责</strong>，不要主动展开别人的模块。</li><li>被问到不会的，答&quot;这块是 XX 负责，我了解接口但不掌握细节&quot;——<strong>比瞎编安全</strong>。</li><li>每人准备 <strong>5 分钟</strong>版本（含 1 个&quot;我踩过的坑&quot;故事）和 <strong>8 分钟</strong>版本。</li></ul><hr><h2>八、变更记录</h2><table><thead><tr><th>版本</th><th>日期</th><th>变更</th><th>人</th></tr></thead><tbody><tr><td>v1.0</td><td>2026-12-05</td><td>初版：模块划分、接口契约、协作规范</td><td>全队</td></tr></tbody></table></body></html>

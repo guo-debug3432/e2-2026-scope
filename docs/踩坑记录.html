@@ -1,0 +1,45 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+@page { size: A4; margin: 15mm 13mm; }
+* { box-sizing: border-box; }
+body { font-family: "Microsoft YaHei","PingFang SC",sans-serif; color:#1b2430;
+       font-size: 10.2pt; line-height: 1.62; }
+h1 { font-size: 19pt; margin: 0 0 4mm; color:#0b2b5b; border-bottom:2px solid #1d4ed8; padding-bottom:3mm; }
+h2 { font-size: 13pt; margin: 6mm 0 2.5mm; color:#12408f; border-left:4px solid #3b82f6; padding-left:3mm; }
+h3 { font-size: 11pt; margin: 4mm 0 2mm; color:#1e3a72; }
+p { margin: 2mm 0; }
+ul, ol { margin: 2mm 0 2mm 6mm; padding-left: 4mm; }
+li { margin: 1mm 0; }
+blockquote { margin: 3mm 0; padding: 3mm 4mm; background:#f1f5fb; border-left:3px solid #93b4e6;
+             color:#3d5677; font-size:9.4pt; }
+code { background:#eef2f8; padding:0.3mm 1.2mm; border-radius:1mm; font-family:Consolas,monospace;
+       font-size:9pt; color:#0f3d75; }
+pre { background:#0f1a2b; color:#d7e6ff; padding:3.5mm 4mm; border-radius:2mm; overflow:hidden;
+      font-family:Consolas,monospace; font-size:8.6pt; line-height:1.45; }
+pre code { background:none; color:inherit; padding:0; }
+table { width:100%; border-collapse:collapse; margin:3mm 0; font-size:8.9pt; }
+th, td { border:1px solid #cfd9e6; padding:1.8mm 2mm; vertical-align:top; text-align:left; }
+th { background:#e8effa; color:#12408f; font-weight:600; }
+tr:nth-child(even) td { background:#fafcff; }
+hr { border:none; border-top:1px solid #dbe3ee; margin:5mm 0; }
+strong { color:#0b2b5b; }
+</style></head><body><h1>踩坑记录</h1><p>按时间顺序记录遇到并解决的技术问题。新问题往下面追加。</p><hr><h2>1. CubeIDE 安装：芯片库下载失败</h2><p><strong>报错</strong></p><pre><code>Error downloading the following files:
+crdb_full.zip (Problem during download)</code></pre><p><strong>原因</strong>：CubeMX 是 Java 程序，走自己的网络栈，不读 Windows 系统代理设置。国内直连 ST 的 CDN 容易中断。</p><p><strong>解决</strong>：把 CubeIDE 自带的完整库复制到用户缓存目录。</p><pre><code>源: C:\ST\STM32CubeIDE_1.19.0\STM32CubeIDE\plugins\com.st.stm32cube.common.mx_6.15.0.*\db
+目标: C:\Users\&lt;用户名&gt;\.stm32cubemx\db</code></pre><hr><h2>2. 工程创建到一半，<code>Generate Code</code> 无反应</h2><p><strong>判断方法</strong>：看工程目录里有没有 <code>.cproject</code>。</p><pre><code>01_blink\
+  ├ .project      ← 有
+  ├ 01_blink.ioc  ← 有
+  └ .cproject     ← 没有</code></pre><p><strong>原因</strong>：首次创建时固件包缺失，写文件写到一半中断。</p><p><strong>解决</strong>：删除工程重建（右键 → Delete → 勾选删除磁盘文件）。</p><hr><h2>3. ST-Link：能连上但不能擦除</h2><p><strong>现象</strong></p><pre><code>Info : [STM32F103C8Tx.cpu] Examination succeeded
+Info : device id = 0x000006410
+Error: timed out while waiting for target halted
+Error: Target not halted
+Error: Failed erasing sectors 0 to 4</code></pre><p><strong>原因</strong>：空片（Flash 全 0xFF）→ CPU 执行非法指令 → 持续 HardFault → 没有机会响应 halt。</p><p><strong>解决</strong>：用 CubeIDE 自带的 OpenOCD 手动执行整片擦除。</p><pre><code>openocd.exe -s &lt;st_scripts&gt; ^
+  -f interface/stlink-dap.cfg ^
+  -f target/stm32f1x.cfg ^
+  -c &quot;adapter speed 1000&quot; ^
+  -c &quot;reset halt&quot; ^
+  -c &quot;stm32f1x mass_erase 0&quot; ^
+  -c &quot;shutdown&quot;</code></pre><p>关键三点：</p><ol><li>必须用 <code>interface/stlink-dap.cfg</code>，用 <code>stlink.cfg</code> 会报 <code>hla newtap</code> 错误（新版 OpenOCD 不再支持 HLA 驱动）</li><li>降速到 1000 kHz（杜邦线长，4 MHz 会丢包）</li><li><code>reset halt</code> 而不是 <code>halt</code> —— 先复位再按住，才能治&quot;跑飞的芯片&quot;</li></ol><p>擦除成功后正常烧写即可，之后芯片状态干净，IDE 的烧写流程也能用了。</p><hr><h2>4. printf 无输出，且程序卡死</h2><p><strong>现象</strong>：编译 0 错误、烧写 Verified OK，但串口无输出，LED 也停止闪烁。</p><p><strong>原因</strong>：<code>syscalls.c</code> 里 <code>__io_putchar</code> 只有 <code>weak</code> 声明没有定义：</p><pre><code>extern int __io_putchar(int ch) __attribute__((weak));</code></pre><p>链接器把它填空成地址 0，<code>printf</code> → <code>_write</code> → 跳转到 0 → HardFault。</p><p><strong>解决</strong>：在 <code>main.c</code> 的 <code>USER CODE BEGIN 0</code> 中定义：</p><pre><code>int __io_putchar(int ch)
+{
+  HAL_UART_Transmit(&amp;huart1, (uint8_t *)&amp;ch, 1, 100);
+  return ch;
+}</code></pre><p><strong>教训</strong>：C 语言里&quot;声明&quot;和&quot;定义&quot;是两件事。<code>extern</code> 只是告诉编译器&quot;有这么个东西&quot;，不产生代码。链接器对未定义的 weak 符号不报错，程序运行时才崩——这类 bug 没有编译提示，只能靠推理。</p><hr><h2>5. VOFA+ 显示&quot;拒绝访问&quot;</h2><p><strong>原因</strong>：串口是独占资源，COM6 被别的程序（IDE 终端、另一个串口助手、另一个 VOFA 窗口）占着。</p><p><strong>解决</strong>：关掉所有占用程序 → 拔插 CH340 → 重新连接。</p><p><strong>另外</strong>：VOFA+ 默认数据引擎是 <code>FireWater</code>（二进制协议），发纯文本要改成 <code>RawData</code>，否则解析不出来。</p><hr><h2>6. F411 灯不闪：漏配 PC13 导致 GPIOC 时钟没开</h2><p><strong>现象</strong>：<code>HAL_GPIO_TogglePin(GPIOC, GPIO_PIN_13)</code> 执行了，LED 不亮，程序不崩。 <strong>原因</strong>：CubeMX 没把 PC13 配成 GPIO_Output，<code>main.c</code> 只有 <code>__HAL_RCC_GPIOA_CLK_ENABLE()</code>，GPIOC 外设时钟未开。 <strong>解决</strong>：补配 PC13 = GPIO_Output，生成后出现 <code>__HAL_RCC_GPIOC_CLK_ENABLE()</code>。 <strong>教训</strong>：外设不工作但程序不崩 → 先查外设时钟。</p><h2>7. 采样率只有 1526 Hz：TIM2 的 ARR 还是默认值</h2><p><strong>现象</strong>：串口频率读数低几个数量级。 <strong>原因</strong>：TIM2 只开了 Internal Clock，<code>Counter Period</code> 仍是 65535 → 100 MHz/65536 ≈ 1.5 kHz。 <strong>解决</strong>：ARR = 59（→ 1.6667 MSa/s），并设 <code>Trigger Event Selection = Update Event</code>。</p><h2>8. <code>htim3 undeclared</code></h2><p><strong>现象</strong>：编译报 <code>htim3 undeclared; did you mean &#x27;htim2&#x27;?</code> <strong>原因</strong>：CubeMX 里 TIM3 未启用，句柄不会生成。 <strong>解决</strong>：TIM3 → Channel1 = PWM Generation CH1。</p><h2>9. PWM 恒低，Vpp 只有 7 mV</h2><p><strong>现象</strong>：PA6 接 PA1，屏幕几乎是一条直线。 <strong>原因</strong>：<code>.ioc</code> 缺 <code>TIM3.Pulse-...</code>，生成代码 <code>sConfigOC.Pulse = 0</code>，占空比 0%。 <strong>解决</strong>：Pulse 设 500，<strong>必须 <code>Ctrl+S</code> → <code>Generate Code</code></strong>；只改界面不生成等于没改。</p><h2>10. 屏引脚没有 DC，只有 AD</h2><p><code>DC / AD / A0 / RS</code> 是同一根线（命令/数据选择），接 PB1 即可。</p><h2>11. 屏幕颜色全反（亮蓝底 + 黑框）</h2><p><strong>现象</strong>：填深色显示成亮蓝，白色边框显示成黑色。 <strong>原因</strong>：ST7789 模组有的要开反显（<code>0x21</code>），有的要关（<code>0x20</code>）。 <strong>解决</strong>：填一次深色判断；亮蓝 → 改 <code>0x20</code>，反之保持 <code>0x21</code>。 <strong>教训</strong>：颜色&quot;整体反相&quot;是 INVON 问题，不要先怀疑数据线。</p><h2>12. 波形只显示&quot;上半截&quot;</h2><p><strong>现象</strong>：只有高电平横线，低电平消失。 <strong>原因</strong>：低电平映射到 <code>y=239</code>，而白色边框最后画，正好盖住。 <strong>解决</strong>：边框先画、波形最后画，绘图区留边距 <code>(1,1)-(318,238)</code>。</p><h2>13. 整屏重绘导致撕裂/闪烁</h2><p><strong>现象</strong>：慢动作视频可见&quot;画到一半的横线&quot;。 <strong>原因</strong>：每帧清屏 153 KB + 网格 + 波形 ≈ 30 ms，一帧画不完。 <strong>解决</strong>：增量刷新（只擦旧线、画新线），数据量降到 ~13 KB / 2 ms；代价是网格被擦出小缺口（RAM 放不下整屏帧缓冲）。</p></body></html>
